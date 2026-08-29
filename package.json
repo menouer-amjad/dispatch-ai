@@ -1,0 +1,23 @@
+{
+  "name": "dispatch-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env --watch index.ts",
+    "start": "node --env-file=.env index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --env-file=.env main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "zod": "^4.5.2"
+  }
+}
