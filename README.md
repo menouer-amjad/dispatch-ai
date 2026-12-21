@@ -1,6 +1,6 @@
 # dispatch-ai
 
-Tiny LLM client that calls each provider's API directly, with no gateway in between. Import everything from the package entry point (`index.ts`).
+Tiny LLM client that calls each provider's API directly, with OpenRouter as an optional fallback. Import everything from the package entry point (`index.ts`).
 
 ```ts
 import { ask, generateImage, MODEL } from "dispatch-ai";
@@ -15,6 +15,14 @@ with `node --env-file=.env`). A key is only needed when its model is called.
 | `SERVER_OPENAI_API_KEY` | `MODEL.GPT_LUNA` |
 | `SERVER_META_API_KEY` | `MODEL.MUSE_EMBER` |
 | `SERVER_GEMINI_API_KEY` | `MODEL.GEMINI_IMAGE` (`generateImage`) |
+| `SERVER_OPENROUTER_API_KEY` | fallback for every model (optional) |
+
+### OpenRouter fallback
+
+With `SERVER_OPENROUTER_API_KEY` set, a call goes to OpenRouter when the provider's
+own key is missing, the provider can't be reached, or it returns an error such as
+401, 429 or 5xx. Bad requests (400, 422) and aborted calls are not retried. So
+the OpenRouter key alone is enough to use every model.
 
 ## Exports
 
@@ -69,10 +77,10 @@ Prices are USD per 1M input / output tokens, checked 2026-12-21.
 | `MODEL.GEMINI_IMAGE` | `gemini-2.5-flash-image` | — | default for `generateImage` |
 
 DeepSeek has no dated model id: `deepseek-flash` always points to its latest Flash
-version. Peak is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday.
+version. The OpenRouter fallback is pinned to 1214. Peak is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday.
 
-To add a chat model, add it to `llm/constants.ts` and give it a route in
-`server/router.ts` (TypeScript fails until both are there).
+To add a chat model, add it to `llm/constants.ts` and give it a route and
+an OpenRouter slug in `server/router.ts` (TypeScript fails until all are there).
 
 ## Scripts
 

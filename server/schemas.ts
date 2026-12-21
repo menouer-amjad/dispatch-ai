@@ -49,3 +49,15 @@ export const ImageGeneration = z.object({
 });
 
 export type ImageGeneration = z.infer<typeof ImageGeneration>;
+
+export const OpenRouterImage = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          images: z.array(z.object({ image_url: z.object({ url: z.string() }) })).min(1),
+        }),
+      }),
+    )
+    .min(1),
+});

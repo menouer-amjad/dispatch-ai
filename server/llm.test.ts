@@ -5,16 +5,21 @@ import { ask, generateImage, MODEL } from "../index.ts";
 type Sent = { url: string; headers: Record<string, string>; body: Record<string, any> };
 let sent: Sent[] = [];
 
-function reply(body: unknown, status = 200) {
+/** Replies in order; the last one repeats. An Error is thrown as a network failure. */
+function replies(...queue: (Error | [status: number, body: unknown])[]) {
   mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     sent.push({
       url,
       headers: init.headers as Record<string, string>,
       body: JSON.parse(init.body as string),
     });
-    return new Response(JSON.stringify(body), { status });
+    const next = queue.length > 1 ? queue.shift()! : queue[0]!;
+    if (next instanceof Error) throw next;
+    return new Response(JSON.stringify(next[1]), { status: next[0] });
   });
 }
+
+const reply = (body: unknown, status = 200) => replies([status, body]);
 
 const chatReply = {
   id: "1",
@@ -25,6 +30,8 @@ const chatReply = {
 beforeEach(() => {
   mock.restoreAll();
   sent = [];
+  mock.method(console, "warn", () => {});
+  delete process.env.SERVER_OPENROUTER_API_KEY;
   for (const p of ["DEEPSEEK", "OPENAI", "META", "GEMINI"]) {
     process.env[`SERVER_${p}_API_KEY`] = `key-${p}`;
   }
@@ -82,4 +89,69 @@ test("generateImage returns a data URI from Gemini", async () => {
 test("generateImage explains a blocked prompt", async () => {
   reply({ promptFeedback: { blockReason: "SAFETY" } });
   await assert.rejects(generateImage("x"), /returned no image/);
+});
+
+const OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
+const viaOpenRouter = () => (process.env.SERVER_OPENROUTER_API_KEY = "key-OR");
+
+test("a working provider never touches OpenRouter", async () => {
+  viaOpenRouter();
+  reply(chatReply);
+  await ask("a", MODEL.GPT_LUNA);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.url, /api\.openai\.com/);
+});
+
+for (const [name, failure] of [
+  ["401", [401, {}]],
+  ["429", [429, {}]],
+  ["503", [503, {}]],
+  ["network failure", new TypeError("fetch failed")],
+] as [string, Error | [number, unknown]][]) {
+  test(`falls back to OpenRouter on ${name}`, async () => {
+    viaOpenRouter();
+    replies(failure, [200, chatReply]);
+    assert.equal(await ask("a", MODEL.GPT_LUNA, { temperature: 0 }), "hi");
+    assert.equal(sent[1]!.url, OPENROUTER);
+    assert.equal(sent[1]!.headers.Authorization, "Bearer key-OR");
+    assert.deepEqual(sent[1]!.body, {
+      model: "openai/gpt-6-luna",
+      messages: [{ role: "user", content: "a" }],
+      temperature: 0,
+      reasoning: { effort: "none" },
+    });
+  });
+}
+
+test("the OpenRouter key alone is enough", async () => {
+  viaOpenRouter();
+  delete process.env.SERVER_DEEPSEEK_API_KEY;
+  reply(chatReply);
+  assert.equal(await ask("a"), "hi");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.body.model, "deepseek/deepseek-v4.1-flash-1214");
+});
+
+test("does not fall back on bad requests or aborts", async () => {
+  viaOpenRouter();
+  reply({}, 400);
+  await assert.rejects(ask("a", MODEL.GPT_LUNA), /OpenAI 400/);
+  replies(new DOMException("aborted", "AbortError"));
+  await assert.rejects(ask("a", MODEL.GPT_LUNA, { signal: AbortSignal.abort() }), /aborted/);
+  assert.equal(sent.length, 2);
+});
+
+test("reports both errors when the fallback fails too", async () => {
+  viaOpenRouter();
+  replies([503, "down"], [402, "no credits"]);
+  await assert.rejects(ask("a", MODEL.GPT_LUNA), /OpenAI 503.*fallback failed: OpenRouter 402/);
+});
+
+test("generateImage falls back to OpenRouter", async () => {
+  viaOpenRouter();
+  const url = "data:image/png;base64,QUJD";
+  replies([500, {}], [200, { choices: [{ message: { images: [{ image_url: { url } }] } }] }]);
+  assert.equal(await generateImage("apple"), url);
+  assert.equal(sent[1]!.body.model, "google/gemini-2.5-flash-image");
+  assert.deepEqual(sent[1]!.body.modalities, ["image", "text"]);
 });
