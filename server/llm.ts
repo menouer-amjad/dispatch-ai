@@ -1,66 +1,62 @@
-import type { ChatMessage, ChatOptions } from "./model.ts";
+import type { ChatMessage, ChatOptions, ImageOptions } from "./model.ts";
 import { ChatCompletion, ImageGeneration } from "./schemas.ts";
-import { LLM } from "../llm/constants.ts";
+import { postJson, requireKey, routeFor } from "./router.ts";
+import { LLM, type ChatModel } from "../llm/constants.ts";
 
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export async function call(
   messages: ChatMessage[],
+  model: ChatModel = LLM.DEEPSEEK,
   opts: ChatOptions = {},
 ): Promise<ChatCompletion> {
-  const apiKey = process.env.SERVER_OPENROUTER_API_KEY;
-  if (!apiKey) throw new Error("SERVER_OPENROUTER_API_KEY is not set");
-
-  const res = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: opts.model ?? LLM.DEEPSEEK,
+  const route = routeFor(model);
+  const body = await postJson(
+    route.provider,
+    route.url,
+    { Authorization: `Bearer ${requireKey(route.keyEnv)}` },
+    {
+      model,
       messages,
-      ...(opts.temperature !== undefined && { temperature: opts.temperature }),
-    }),
-    signal: opts.signal,
-  });
-
-  if (!res.ok) {
-    throw new Error(`OpenRouter ${res.status}: ${await res.text()}`);
-  }
-
-  return ChatCompletion.parse(await res.json());
+      ...(opts.temperature !== undefined && {
+        temperature: opts.temperature,
+        ...route.withTemperature,
+      }),
+    },
+    opts.signal,
+  );
+  return ChatCompletion.parse(body);
 }
 
-export async function ask(prompt: string, opts?: ChatOptions): Promise<string> {
-  const completion = await call([{ role: "user", content: prompt }], opts);
+export async function ask(
+  prompt: string,
+  model: ChatModel = LLM.DEEPSEEK,
+  opts?: ChatOptions,
+): Promise<string> {
+  const completion = await call([{ role: "user", content: prompt }], model, opts);
   return completion.choices[0]!.message.content;
 }
 
-export async function generateImage(prompt: string, opts?: ChatOptions): Promise<string> {
-  const apiKey = process.env.SERVER_OPENROUTER_API_KEY;
-  if (!apiKey) throw new Error("SERVER_OPENROUTER_API_KEY is not set");
-
-  const res = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
+export async function generateImage(prompt: string, opts: ImageOptions = {}): Promise<string> {
+  const model = opts.model ?? LLM.GEMINI_IMAGE;
+  const body = await postJson(
+    "Gemini",
+    `${GEMINI_URL}/${model}:generateContent`,
+    { "x-goog-api-key": requireKey("SERVER_GEMINI_API_KEY") },
+    {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseModalities: ["TEXT", "IMAGE"],
+        ...(opts.temperature !== undefined && { temperature: opts.temperature }),
+      },
     },
-    body: JSON.stringify({
-      model: opts?.model ?? LLM.GEMINI_IMAGE,
-      messages: [{ role: "user", content: prompt }],
-      modalities: ["image", "text"],
-      ...(opts?.temperature !== undefined && { temperature: opts.temperature }),
-    }),
-    signal: opts?.signal,
-  });
+    opts.signal,
+  );
 
-  if (!res.ok) {
-    throw new Error(`OpenRouter ${res.status}: ${await res.text()}`);
+  const { candidates } = ImageGeneration.parse(body);
+  const image = candidates[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData;
+  if (!image) {
+    throw new Error(`Gemini returned no image (${candidates[0]?.finishReason ?? "no candidates"})`);
   }
-
-  const parsed = ImageGeneration.parse(await res.json());
-  return parsed.choices[0]!.message.images[0]!.image_url.url;
+  return `data:${image.mimeType};base64,${image.data}`;
 }

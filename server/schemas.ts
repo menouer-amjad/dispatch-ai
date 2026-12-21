@@ -26,29 +26,26 @@ export const ChatCompletion = z.object({
 
 export type ChatCompletion = z.infer<typeof ChatCompletion>;
 
+/** Gemini `generateContent` response; candidates are absent when a prompt is blocked. */
 export const ImageGeneration = z.object({
-  id: z.string(),
-  model: z.string(),
-  choices: z
+  candidates: z
     .array(
       z.object({
-        index: z.number(),
-        finish_reason: z.string().nullable(),
-        message: z.object({
-          role: z.string(),
-          content: z.string().nullable(),
-          images: z
-            .array(
-              z.object({
-                type: z.literal("image_url"),
-                image_url: z.object({ url: z.string() }),
-              }),
-            )
-            .min(1),
-        }),
+        finishReason: z.string().optional(),
+        content: z
+          .object({
+            parts: z
+              .array(
+                z.object({
+                  inlineData: z.object({ mimeType: z.string(), data: z.string() }).optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
       }),
     )
-    .min(1),
+    .default([]),
 });
 
 export type ImageGeneration = z.infer<typeof ImageGeneration>;
